@@ -9,7 +9,7 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const VERSION = "2026-11-02b";
+const VERSION = "2026-11-20a";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const SL = "https://open.shopline.io/v1";
 const MEDIA_FIELDS = "id,media_type,media_url,thumbnail_url,permalink,caption,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}";
@@ -23,7 +23,7 @@ function cors(req, res) {
   const ok = ALLOW_ORIGINS.some((o) => origin === o || origin.startsWith(o + ":"));
   res.set("Access-Control-Allow-Origin", ok ? origin : ALLOW_ORIGINS[0]);
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.set("Access-Control-Allow-Headers", "Content-Type, X-Tool-Password, X-Sync-Key");
+  res.set("Access-Control-Allow-Headers", "Content-Type, X-Tool-Password, X-Sync-Key, Authorization");
   res.set("Access-Control-Max-Age", "3600");
 }
 
@@ -157,6 +157,103 @@ function slProduct(it) {
   };
 }
 
+// ---------- IG 成效（限動／貼文／Reels／帳號），每小時存一次 ----------
+// 限動 24 小時後就讀不到數字，所以每小時覆寫，最後一次存到的就是最終值
+const MKT_PROJECT = "vvdouble-main"; // 行銷排程工具的 Firebase 專案（用它的登入身分讀成效）
+let mktApp = null;
+const twDay = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+function insVals(j) {
+  const o = {};
+  ((j && j.data) || []).forEach((d) => { o[d.name] = d.total_value ? d.total_value.value : (d.values && d.values[0] ? d.values[0].value : 0); });
+  return o;
+}
+async function insGet(token, id, sets) {
+  // 依序試幾組指標（不同類型支援的指標不同），回第一組成功的
+  let err = null;
+  for (const m of sets) { try { return insVals(await fbGet(token, "/" + id + "/insights", { metric: m })); } catch (e) { err = e; } }
+  throw err;
+}
+async function syncInsights(cfg) {
+  let igId = cfg.ig.igUserId;
+  if (!igId) igId = (await resolveIgUser(cfg)).id;
+  const t = cfg.metaToken, now = Date.now(), up = {};
+  let nStory = 0, nMedia = 0; const errs = [];
+  // 限動
+  try {
+    const st = await fbGet(t, "/" + igId + "/stories", { fields: "id,media_type,media_url,thumbnail_url,permalink,timestamp", limit: 100 });
+    for (const m of st.data || []) {
+      try {
+        const v = await insGet(t, m.id, ["reach,views,replies,shares,total_interactions,navigation,follows,profile_visits", "reach,views,replies,shares,total_interactions"]);
+        const ts = m.timestamp ? Date.parse(m.timestamp) : now;
+        const base = "insights/items/" + m.id + "/";
+        Object.entries({ id: m.id, kind: "story", type: m.media_type || "", ts, day: twDay(ts), link: m.permalink || "", thumb: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""), thumbAt: now,
+          views: v.views || 0, reach: v.reach || 0, replies: v.replies || 0, shares: v.shares || 0, inter: v.total_interactions || 0, nav: v.navigation || 0, follows: v.follows || 0, pv: v.profile_visits || 0, at: now }).forEach(([k, x]) => { up[base + k] = x; });
+        nStory++;
+      } catch (e) { errs.push("story " + e.message); }
+    }
+  } catch (e) { errs.push("stories " + e.message); }
+  // 貼文與 Reels（最近 30 天）
+  try {
+    const md = await fbGet(t, "/" + igId + "/media", { fields: "id,media_type,media_product_type,timestamp,permalink,caption,thumbnail_url,media_url,like_count,comments_count", limit: 60 });
+    for (const m of md.data || []) {
+      const ts = m.timestamp ? Date.parse(m.timestamp) : 0;
+      if (now - ts > 30 * 86400e3) continue;
+      try {
+        const v = await insGet(t, m.id, ["reach,views,likes,comments,shares,saved,total_interactions,follows,profile_visits", "reach,views,likes,comments,shares,saved,total_interactions", "reach,likes,comments,shares,saved,total_interactions"]);
+        const base = "insights/items/" + m.id + "/";
+        Object.entries({ id: m.id, kind: m.media_product_type === "REELS" ? "reel" : "post", type: m.media_type || "", ts, day: twDay(ts), link: m.permalink || "", caption: (m.caption || "").slice(0, 80), thumb: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""), thumbAt: now,
+          views: v.views || 0, reach: v.reach || 0, likes: v.likes != null ? v.likes : (m.like_count || 0), comments: v.comments != null ? v.comments : (m.comments_count || 0), shares: v.shares || 0, saved: v.saved || 0, inter: v.total_interactions || 0, follows: v.follows || 0, pv: v.profile_visits || 0, at: now }).forEach(([k, x]) => { up[base + k] = x; });
+        nMedia++;
+      } catch (e) { errs.push("media " + e.message); }
+    }
+  } catch (e) { errs.push("medialist " + e.message); }
+  // 帳號（今天與昨天，台灣時間）
+  try {
+    const acct = await fbGet(t, "/" + igId, { fields: "followers_count,media_count" });
+    const today = twDay(now);
+    for (const off of [0, 1]) {
+      const day = twDay(now - off * 86400e3);
+      const start = Math.floor((Date.parse(day + "T00:00:00+08:00")) / 1000);
+      const end = off === 0 ? Math.floor(now / 1000) : start + 86400;
+      try {
+        const v = insVals(await fbGet(t, "/" + igId + "/insights", { metric: "reach,views,total_interactions,accounts_engaged,profile_links_taps", period: "day", metric_type: "total_value", since: start, until: end }));
+        const base = "insights/days/" + day + "/";
+        Object.entries({ views: v.views || 0, reach: v.reach || 0, inter: v.total_interactions || 0, engaged: v.accounts_engaged || 0, linkTaps: v.profile_links_taps || 0, at: now }).forEach(([k, x]) => { up[base + k] = x; });
+      } catch (e) { errs.push("acct " + e.message); }
+    }
+    up["insights/days/" + today + "/followers"] = acct.followers_count || 0;
+  } catch (e) { errs.push("account " + e.message); }
+  up["insights/log"] = { at: now, stories: nStory, media: nMedia, errors: errs.slice(0, 8), ok: !errs.length };
+  await root().update(up);
+  return { stories: nStory, media: nMedia, errors: errs };
+}
+// 行銷排程工具的登入者（vvdouble-main）才能讀成效：驗證登入憑證，再確認信箱在成員名單
+async function mktUser(req) {
+  const h = req.get("Authorization") || "";
+  const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
+  if (!tok) return null;
+  if (!mktApp) mktApp = admin.initializeApp({ projectId: MKT_PROJECT }, "mkt");
+  const dec = await mktApp.auth().verifyIdToken(tok);
+  const email = String(dec.email || "").toLowerCase();
+  if (!email) return null;
+  const r = await fetch("https://firestore.googleapis.com/v1/projects/" + MKT_PROJECT + "/databases/(default)/documents/mkt_settings/people", { headers: { Authorization: "Bearer " + tok } });
+  const j = await r.json().catch(() => ({}));
+  const vals = (((j.fields || {}).list || {}).arrayValue || {}).values || [];
+  const hit = vals.map((v) => (v.mapValue || {}).fields || {}).find((f) => String((f.email || {}).stringValue || "").toLowerCase() === email);
+  if (!hit) return null;
+  return { email, name: (hit.name || {}).stringValue || "", role: (hit.role || {}).stringValue || "staff" };
+}
+async function readInsights(body) {
+  const days = Math.min(120, Math.max(1, Number(body.days) || 45));
+  const since = Date.now() - days * 86400e3;
+  const [is, ds, ls] = await Promise.all([root().child("insights/items").get(), root().child("insights/days").get(), root().child("insights/log").get()]);
+  const items = Object.values(is.exists() ? is.val() : {}).filter((m) => (m.ts || 0) >= since);
+  const dayMap = ds.exists() ? ds.val() : {};
+  const sinceDay = twDay(since);
+  const outDays = {}; Object.keys(dayMap).forEach((d) => { if (d >= sinceDay) outDays[d] = dayMap[d]; });
+  return { items, days: outDays, log: ls.exists() ? ls.val() : null };
+}
+
 // ---------- 主程式 ----------
 exports.igwall = onRequest(
   { region: "asia-east1", memory: "512MiB", timeoutSeconds: 120, cors: false, secrets: [SHOPLINE_TOKEN] },
@@ -203,6 +300,15 @@ exports.igwall = onRequest(
     }
 
     const cfg = await loadConfig();
+    // 成效：行銷排程工具用登入憑證讀（不需要工具密碼）
+    if (action === "insights" && (req.get("Authorization") || "")) {
+      try {
+        const u = await mktUser(req);
+        if (!u) return res.status(403).json({ error: "此帳號沒有權限" });
+        if (body.refresh && u.role === "admin") { try { await syncInsights(cfg); } catch (e) { console.error("refresh", e); } }
+        return res.json(Object.assign({ ok: true, role: u.role }, await readInsights(body)));
+      } catch (e) { console.error("insights", e); return res.status(401).json({ error: "登入驗證失敗" }); }
+    }
     const pw = req.get("X-Tool-Password") || "";
     const sk = req.get("X-Sync-Key") || "";
     const viaSync = action === "sync" && cfg.syncKey && sk === cfg.syncKey;
@@ -301,6 +407,10 @@ exports.igwall = onRequest(
           const ds = await root().child("stats/day").orderByKey().startAt(since).get();
           return res.json({ day: ds.exists() ? ds.val() : {} });
         }
+        case "insights": {
+          if (body.refresh) await syncInsights(cfg);
+          return res.json(Object.assign({ ok: true }, await readInsights(body)));
+        }
         case "resetStats": {
           // 清空全部成效資料（上線前清掉預覽測試數據用）
           await root().child("stats").remove();
@@ -316,29 +426,10 @@ exports.igwall = onRequest(
   }
 );
 
-// 暫時：測試現有 Token 讀得到哪些 IG 成效（只寫結果摘要，不含 Token）
-async function probeInsights(cfg) {
-  const out = { at: Date.now() };
-  const t = cfg.metaToken, ig = cfg.ig.igUserId;
-  const tryGet = async (key, path, params) => { try { const j = await fbGet(t, path, params); out[key] = { ok: true }; return j; } catch (e) { out[key] = { ok: false, error: String(e.message).slice(0, 300) }; return null; } };
-  const names = (j) => (j && j.data ? j.data.map((d) => d.name + "=" + (d.values && d.values[0] ? d.values[0].value : (d.total_value ? d.total_value.value : "?"))).join(",") : "");
-  const st = await tryGet("stories", "/" + ig + "/stories", { fields: "id,media_type,timestamp", limit: 50 });
-  if (st) { out.stories.count = (st.data || []).length;
-    const sid = st.data && st.data[0] && st.data[0].id;
-    if (sid) for (const m of ["reach", "views", "replies", "shares", "total_interactions", "navigation", "follows", "profile_visits", "impressions"]) { const j = await tryGet("story_" + m, "/" + sid + "/insights", { metric: m }); if (j) out["story_" + m].v = names(j); } }
-  const md = await tryGet("media", "/" + ig + "/media", { fields: "id,media_type,media_product_type,timestamp,username,permalink", limit: 30 });
-  if (md) { out.media.list = (md.data || []).map((m) => (m.timestamp || "").slice(5, 16) + " " + m.media_product_type + " " + (m.username || "")).join(" | ");
-    const feed = (md.data || []).find((m) => m.media_product_type === "FEED"), reel = (md.data || []).find((m) => m.media_product_type === "REELS");
-    for (const [k, mm] of [["feed", feed], ["reel", reel]]) if (mm) for (const m of ["reach", "views", "likes", "comments", "shares", "saved", "total_interactions", "follows", "profile_visits"]) { const j = await tryGet(k + "_" + m, "/" + mm.id + "/insights", { metric: m }); if (j) out[k + "_" + m].v = names(j); } }
-  for (const m of ["reach", "views", "accounts_engaged", "total_interactions", "profile_links_taps", "follows_and_unfollows"]) { const j = await tryGet("acct_" + m, "/" + ig + "/insights", { metric: m, period: "day", metric_type: "total_value" }); if (j) out["acct_" + m].v = names(j); }
-  await tryGet("acct_followers", "/" + ig, { fields: "followers_count,media_count" });
-  await root().child("public/probe").set(out);
-}
-
 // 每小時同步 IG 貼文並更新已發布的內容牆（IG 圖片網址會過期）
-exports.igwallSync = onSchedule({ schedule: "*/5 * * * *", timeZone: "Asia/Taipei", region: "asia-east1", memory: "512MiB", timeoutSeconds: 120 }, async () => {
+exports.igwallSync = onSchedule({ schedule: "23 * * * *", timeZone: "Asia/Taipei", region: "asia-east1", memory: "512MiB", timeoutSeconds: 300 }, async () => {
   const cfg = await loadConfig();
   if (!cfg.metaToken || !cfg.pageId) return;
   try { await syncMedia(cfg); } catch (e) { console.error("igwallSync", e); await root().child("syncLog").update({ at: Date.now(), ok: false, error: e.message }); }
-  try { await probeInsights(cfg); } catch (e) { console.error("probe", e); await root().child("public/probe").set({ at: Date.now(), fatal: String(e.message) }); }
+  try { await syncInsights(cfg); } catch (e) { console.error("igwallInsights", e); await root().child("insights/log").update({ at: Date.now(), ok: false, errors: [String(e.message)] }); }
 });
