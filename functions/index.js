@@ -316,9 +316,29 @@ exports.igwall = onRequest(
   }
 );
 
+// 暫時：測試現有 Token 讀得到哪些 IG 成效（只寫結果摘要，不含 Token）
+async function probeInsights(cfg) {
+  const out = { at: Date.now() };
+  const t = cfg.metaToken, ig = cfg.ig.igUserId;
+  const tryGet = async (key, path, params) => { try { const j = await fbGet(t, path, params); out[key] = { ok: true }; return j; } catch (e) { out[key] = { ok: false, error: String(e.message).slice(0, 300) }; return null; } };
+  const names = (j) => (j && j.data ? j.data.map((d) => d.name + "=" + (d.values && d.values[0] ? d.values[0].value : (d.total_value ? d.total_value.value : "?"))).join(",") : "");
+  const st = await tryGet("stories", "/" + ig + "/stories", { fields: "id,media_type,timestamp", limit: 50 });
+  if (st) { out.stories.count = (st.data || []).length;
+    const sid = st.data && st.data[0] && st.data[0].id;
+    if (sid) for (const m of ["reach", "views", "replies", "shares", "total_interactions", "navigation", "follows", "profile_visits", "impressions"]) { const j = await tryGet("story_" + m, "/" + sid + "/insights", { metric: m }); if (j) out["story_" + m].v = names(j); } }
+  const md = await tryGet("media", "/" + ig + "/media", { fields: "id,media_type,media_product_type,timestamp,username,permalink", limit: 30 });
+  if (md) { out.media.list = (md.data || []).map((m) => (m.timestamp || "").slice(5, 16) + " " + m.media_product_type + " " + (m.username || "")).join(" | ");
+    const feed = (md.data || []).find((m) => m.media_product_type === "FEED"), reel = (md.data || []).find((m) => m.media_product_type === "REELS");
+    for (const [k, mm] of [["feed", feed], ["reel", reel]]) if (mm) for (const m of ["reach", "views", "likes", "comments", "shares", "saved", "total_interactions", "follows", "profile_visits"]) { const j = await tryGet(k + "_" + m, "/" + mm.id + "/insights", { metric: m }); if (j) out[k + "_" + m].v = names(j); } }
+  for (const m of ["reach", "views", "accounts_engaged", "total_interactions", "profile_links_taps", "follows_and_unfollows"]) { const j = await tryGet("acct_" + m, "/" + ig + "/insights", { metric: m, period: "day", metric_type: "total_value" }); if (j) out["acct_" + m].v = names(j); }
+  await tryGet("acct_followers", "/" + ig, { fields: "followers_count,media_count" });
+  await root().child("public/probe").set(out);
+}
+
 // 每小時同步 IG 貼文並更新已發布的內容牆（IG 圖片網址會過期）
-exports.igwallSync = onSchedule({ schedule: "23 * * * *", timeZone: "Asia/Taipei", region: "asia-east1", memory: "512MiB", timeoutSeconds: 120 }, async () => {
+exports.igwallSync = onSchedule({ schedule: "*/5 * * * *", timeZone: "Asia/Taipei", region: "asia-east1", memory: "512MiB", timeoutSeconds: 120 }, async () => {
   const cfg = await loadConfig();
   if (!cfg.metaToken || !cfg.pageId) return;
   try { await syncMedia(cfg); } catch (e) { console.error("igwallSync", e); await root().child("syncLog").update({ at: Date.now(), ok: false, error: e.message }); }
+  try { await probeInsights(cfg); } catch (e) { console.error("probe", e); await root().child("public/probe").set({ at: Date.now(), fatal: String(e.message) }); }
 });
