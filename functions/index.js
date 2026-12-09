@@ -9,7 +9,7 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const VERSION = "2026-11-20a";
+const VERSION = "2026-12-09a";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const SL = "https://open.shopline.io/v1";
 const MEDIA_FIELDS = "id,media_type,media_url,thumbnail_url,permalink,caption,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}";
@@ -23,7 +23,7 @@ function cors(req, res) {
   const ok = ALLOW_ORIGINS.some((o) => origin === o || origin.startsWith(o + ":"));
   res.set("Access-Control-Allow-Origin", ok ? origin : ALLOW_ORIGINS[0]);
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.set("Access-Control-Allow-Headers", "Content-Type, X-Tool-Password, X-Sync-Key, Authorization");
+  res.set("Access-Control-Allow-Headers", "Content-Type, X-Sync-Key, Authorization");
   res.set("Access-Control-Max-Age", "3600");
 }
 
@@ -309,10 +309,15 @@ exports.igwall = onRequest(
         return res.json(Object.assign({ ok: true, role: u.role }, await readInsights(body)));
       } catch (e) { console.error("insights", e); return res.status(401).json({ error: "登入驗證失敗" }); }
     }
-    const pw = req.get("X-Tool-Password") || "";
+    // 後台所有操作：用行銷排程打卡板的登入（vvdouble-main）驗證，信箱必須在成員名單；不再用共用密碼
     const sk = req.get("X-Sync-Key") || "";
     const viaSync = action === "sync" && cfg.syncKey && sk === cfg.syncKey;
-    if (!viaSync && (!cfg.password || pw !== cfg.password)) return res.status(401).json({ error: cfg.password ? "密碼錯誤" : "尚未在 FB 貼文工具設定密碼" });
+    let user = null;
+    if (!viaSync) {
+      try { user = await mktUser(req); } catch (e) { console.warn("auth", e.message); return res.status(401).json({ error: "登入驗證失敗，請重新登入" }); }
+      if (!user) return res.status(403).json({ error: "此帳號沒有權限" });
+    }
+    if (action === "me") return res.json({ ok: true, email: user.email, name: user.name, role: user.role });
 
     try {
       switch (action) {
@@ -412,7 +417,8 @@ exports.igwall = onRequest(
           return res.json(Object.assign({ ok: true }, await readInsights(body)));
         }
         case "resetStats": {
-          // 清空全部成效資料（上線前清掉預覽測試數據用）
+          // 清空全部成效資料，只有管理者
+          if (!user || user.role !== "admin") return res.status(403).json({ error: "只有管理者可以清空成效" });
           await root().child("stats").remove();
           return res.json({ ok: true, at: Date.now() });
         }

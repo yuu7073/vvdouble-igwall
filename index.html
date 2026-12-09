@@ -119,8 +119,19 @@ td img{width:40px;height:40px;border-radius:4px;object-fit:cover;display:block;b
     <a href="preview.html" target="_blank" rel="noopener" style="font-size:13px">預覽官網</a>
     <span id="syncInfo"></span>
     <button class="btn" id="syncBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>立即同步</button>
-    <input class="pw" id="pw" type="password" placeholder="密碼" autocomplete="current-password">
+    <span id="who" style="font-size:12.5px;color:#5A6170"></span>
+    <button class="btn sm hide" id="logoutBtn">登出</button>
   </div>
+</div>
+
+<div id="login" class="gate">
+  <b>登入</b>
+  <div class="msg">使用行銷排程打卡板的帳號</div>
+  <input class="inp" id="lEmail" type="email" placeholder="Email" autocomplete="username" style="height:38px">
+  <input class="inp" id="lPw" type="password" placeholder="密碼" autocomplete="current-password" style="height:38px">
+  <div class="msg err" id="lMsg"></div>
+  <button class="btn p" id="lBtn">登入</button>
+  <a href="#" id="lForgot" style="font-size:12.5px;color:#5A6170">忘記密碼</a>
 </div>
 
 <div id="gate" class="gate hide">
@@ -130,7 +141,7 @@ td img{width:40px;height:40px;border-radius:4px;object-fit:cover;display:block;b
 </div>
 
 <!-- 首頁牆 -->
-<div class="wrap" id="tab-home">
+<div class="wrap hide" id="tab-home">
   <div class="card c7" style="min-height:720px">
     <div class="h"><b>官網顯示中</b><span class="sub" id="homeCount">0 格 · 拖曳可換順序</span><button class="btn sm" id="homeSort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v12M8 14l4 4 4-4"/><path d="M4 6h16M4 10h10"/></svg>照時間排序</button><span class="end"><span class="dot" id="homeDot"></span><span id="homeState">未發布</span></span></div>
     <div class="grid g6" id="homeGrid"></div>
@@ -220,7 +231,12 @@ td img{width:40px;height:40px;border-radius:4px;object-fit:cover;display:block;b
   </div>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script>
+// 登入走行銷排程打卡板的 Firebase 專案（vvdouble-main）；apiKey 是公開的識別碼，權限由後端成員名單決定
+firebase.initializeApp({ apiKey: "AIzaSyBk95gMmStJr6TKqeFi5aBoEp36FcpBySQ", authDomain: "vvdouble-main.firebaseapp.com", projectId: "vvdouble-main" });
+var auth = firebase.auth();
 var FN_URL = 'https://asia-east1-vvdouble-shopline.cloudfunctions.net/igwall';
 var $ = function(s){ return document.querySelector(s); };
 var $$ = function(s){ return Array.prototype.slice.call(document.querySelectorAll(s)); };
@@ -234,7 +250,9 @@ function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c
 function say(el, t, cls){ el.textContent = t || ''; el.className = 'msg ' + (cls || ''); }
 function fmt(ts){ if(!ts) return ''; var d = new Date(ts); return (d.getMonth()+1) + '/' + d.getDate() + ' ' + ('0'+d.getHours()).slice(-2) + ':' + ('0'+d.getMinutes()).slice(-2); }
 async function api(action, data){
-  var r = await fetch(FN_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Tool-Password': $('#pw').value }, body: JSON.stringify(Object.assign({ action: action }, data || {})) });
+  var u = auth.currentUser; if (!u) throw new Error('請先登入');
+  var tok = await u.getIdToken();
+  var r = await fetch(FN_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(Object.assign({ action: action }, data || {})) });
   var j = await r.json().catch(function(){ return {}; });
   if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
@@ -273,7 +291,7 @@ async function loadStatus(){
     paintAll();
   } catch (e) {
     $('#syncInfo').textContent = e.message; $('#syncInfo').style.color = '#C8322B';
-    if (/密碼/.test(e.message)) { $('#gate').classList.remove('hide'); $$('.wrap').forEach(function(w){ w.classList.add('hide'); }); $('#gate b').textContent = '輸入密碼'; say($('#gateMsg'), '右上角輸入密碼（與 FB 貼文工具同一組）後按 Enter'); $('#gateBtn').classList.add('hide'); $('#pw').focus(); }
+    if (/權限|登入/.test(e.message)) { $$('.wrap').forEach(function(w){ w.classList.add('hide'); }); $('#gate').classList.add('hide'); $('#login').classList.remove('hide'); say($('#lMsg'), e.message, 'err'); }
   }
 }
 function paintAll(){ paintHome(); paintFloat(); paintProdPanel(); $('#prodSetN').textContent = Object.keys(S.products).length; }
@@ -546,12 +564,29 @@ chipBind('statCtx', function(f){ S.statCtx = f; paintStats(); });
 
 // ---------- 共用 ----------
 function showTab(t){ S.tab = t; $$('.tab').forEach(function(b){ b.classList.toggle('on', b.dataset.tab === t); }); $$('.wrap').forEach(function(w){ w.classList.toggle('hide', w.id !== 'tab-' + t); }); if (t === 'prod' && !S.prodItems.length) loadProducts(true); if (t === 'stats') loadStats(); }
-$$('.tab').forEach(function(b){ b.addEventListener('click', function(){ if ($('#gate').classList.contains('hide')) showTab(b.dataset.tab); }); });
-$('#pw').value = sessionStorage.getItem('fbpost_pw') || '';
-$('#pw').addEventListener('change', function(){ sessionStorage.setItem('fbpost_pw', $('#pw').value); loadStatus(); });
+$$('.tab').forEach(function(b){ b.addEventListener('click', function(){ if ($('#gate').classList.contains('hide') && $('#login').classList.contains('hide')) showTab(b.dataset.tab); }); });
+try { sessionStorage.removeItem('fbpost_pw'); } catch (e) {}
+function lockUI(){ $$('.wrap').forEach(function(w){ w.classList.add('hide'); }); $('#gate').classList.add('hide'); $('#login').classList.remove('hide'); $('#who').textContent = ''; $('#logoutBtn').classList.add('hide'); $('#syncInfo').textContent = ''; }
+async function doLogin(){
+  var em = $('#lEmail').value.trim(), pw = $('#lPw').value; if (!em || !pw) { say($('#lMsg'), '請輸入信箱與密碼', 'err'); return; }
+  $('#lBtn').disabled = true; say($('#lMsg'), '');
+  try { await auth.signInWithEmailAndPassword(em, pw); }
+  catch (e) { say($('#lMsg'), /wrong-password|invalid-credential|user-not-found|invalid-login/.test(e.code) ? '信箱或密碼錯誤' : /too-many/.test(e.code) ? '嘗試太多次，請稍後再試' : '登入失敗', 'err'); }
+  $('#lBtn').disabled = false;
+}
+$('#lBtn').addEventListener('click', doLogin);
+$('#lPw').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
+$('#lEmail').addEventListener('keydown', function(e){ if (e.key === 'Enter') $('#lPw').focus(); });
+$('#lForgot').addEventListener('click', async function(e){ e.preventDefault(); var em = $('#lEmail').value.trim(); if (!em) { say($('#lMsg'), '先輸入信箱，再按忘記密碼', 'err'); return; } try { await auth.sendPasswordResetEmail(em); say($('#lMsg'), '重設密碼的信已寄出', 'ok'); } catch (err) { say($('#lMsg'), '寄送失敗', 'err'); } });
+$('#logoutBtn').addEventListener('click', function(){ auth.signOut(); });
+auth.onAuthStateChanged(async function(u){
+  if (!u) { lockUI(); return; }
+  $('#login').classList.add('hide'); $('#lPw').value = '';
+  try { var me = await api('me'); S.me = me; $('#who').textContent = me.name || me.email; $('#logoutBtn').classList.remove('hide'); $('#statReset').classList.toggle('hide', me.role !== 'admin'); loadStatus(); }
+  catch (e) { lockUI(); say($('#lMsg'), e.message, 'err'); }
+});
 $('#syncBtn').addEventListener('click', async function(){ var b = $('#syncBtn'); b.disabled = true; $('#syncInfo').textContent = '同步中…'; try { var r = await api('sync'); $('#syncInfo').textContent = '已同步 ' + r.count + ' 則'; await loadStatus(); } catch (e) { $('#syncInfo').textContent = e.message; $('#syncInfo').style.color = '#C8322B'; } b.disabled = false; });
 $('#gateBtn').addEventListener('click', async function(){ var b = $('#gateBtn'); b.disabled = true; say($('#gateMsg'), '連結中…'); try { var r = await api('igConnect'); say($('#gateMsg'), '已連結 @' + r.ig.username + '，同步 ' + r.count + ' 則', 'ok'); await loadStatus(); } catch (e) { say($('#gateMsg'), e.message, 'err'); } b.disabled = false; });
-loadStatus();
 </script>
 </body>
 </html>

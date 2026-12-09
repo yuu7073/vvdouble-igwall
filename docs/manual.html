@@ -55,8 +55,9 @@ th{background:#DEE5F2;color:#33415C;font-weight:600}
 <h2>2. 登入與上方工具列</h2>
 <ol>
 <li>開啟後台網址：<span class="url">https://yuu7073.github.io/vvdouble-igwall/</span></li>
-<li>右上角輸入<b>密碼</b>（與 FB 貼文工具同一組）後按 <span class="key">Enter</span>。密碼只存在這個分頁，關掉分頁要重新輸入。</li>
-<li>登入後上方有四個分頁：<span class="btn">首頁牆</span><span class="btn">浮動影片</span><span class="btn">商品頁</span><span class="btn">成效</span>。</li>
+<li>用<b>行銷排程打卡板的帳號</b>（Email＋密碼）登入；同一組帳號兩個工具通用，帳號由管理者在打卡板「設定 → 成員」建立。</li>
+<li>忘記密碼：先輸入信箱，再按「忘記密碼」，系統會寄重設信到該信箱。</li>
+<li>登入後上方有四個分頁：<span class="btn">首頁牆</span><span class="btn">浮動影片</span><span class="btn">商品頁</span><span class="btn">成效</span>；右上角顯示登入者名稱與 <span class="btn">登出</span>。</li>
 </ol>
 <p>工具列右側：</p>
 <ul>
@@ -136,7 +137,7 @@ th{background:#DEE5F2;color:#33415C;font-weight:600}
 <li><b>商品頁</b>：每個有設定影片的商品的成效。</li>
 <li><b>各貼文</b>：全部貼文的明細表。</li>
 </ul>
-<p><span class="btn">清空成效資料</span>（右上）會把全部統計歸零，無法復原，只在測試後或要重新起算時使用。</p>
+<p><span class="btn">清空成效資料</span>（右上，只有管理者看得到）會把全部統計歸零，無法復原，只在測試後或要重新起算時使用。</p>
 <p class="small">成效另外也會送進 GA4 的 dataLayer（事件 ig_wall_view / ig_wall_open / ig_wall_play / ig_wall_link），不影響廣告追蹤碼。</p>
 
 <h2 class="pb">7. 自動更新機制</h2>
@@ -150,7 +151,8 @@ th{background:#DEE5F2;color:#33415C;font-weight:600}
 <table>
 <tr><th style="width:34%">狀況</th><th>處理</th></tr>
 <tr><td>發布了但官網看起來沒變</td><td>瀏覽器快取。按 <span class="key">Ctrl + Shift + R</span>，或開無痕視窗看。</td></tr>
-<tr><td>右上角顯示「密碼錯誤」</td><td>重新輸入密碼後按 Enter；密碼與 FB 貼文工具相同。</td></tr>
+<tr><td>登入顯示「此帳號沒有權限」</td><td>該信箱不在行銷排程打卡板的成員名單內，請管理者到打卡板「設定 → 成員」加入後再登入。</td></tr>
+<tr><td>密碼忘了</td><td>登入畫面輸入信箱後按「忘記密碼」，到信箱收重設信。</td></tr>
 <tr><td>貼文庫沒有剛發的貼文</td><td>按 <span class="btn">立即同步</span>，約 10 秒後重新整理。</td></tr>
 <tr><td>牆上某格變空白</td><td>通常是 IG 圖片網址過期，等下一個整點自動更新，或按「立即同步」後再按一次「發布到官網」。</td></tr>
 <tr><td>商品頁搜不到商品</td><td>只搜官網上架中的商品；試打貨號前幾碼或品名關鍵字。</td></tr>
