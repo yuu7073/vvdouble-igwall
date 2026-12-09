@@ -1,4 +1,4 @@
-# VV DOUBLE · IG 內容牆
+# VV DOUBLE · IG WALL 首頁社群牆
 
 取代 Tagnology 的 Instagram 內容牆：首頁牆、浮動影片、商品頁影片。
 

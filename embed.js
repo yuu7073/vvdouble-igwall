@@ -1,4 +1,4 @@
-/* VV DOUBLE · IG 內容牆 前台 · 放在 Shopline 的語法：
+/* VV DOUBLE · IG WALL 首頁社群牆 前台 · 放在 Shopline 的語法：
    首頁：<div id="vv-igwall"></div>（放哪裡牆就在哪裡）
    全站：script defer src="https://yuu7073.github.io/vvdouble-igwall/embed.js"
    資料來源：Realtime Database /igwall/public（公開唯讀），由後台「發布到官網」寫入 */

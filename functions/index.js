@@ -1,4 +1,4 @@
-// VV DOUBLE · IG 內容牆 · Cloud Function
+// VV DOUBLE · IG WALL 首頁社群牆 · Cloud Function
 // 後台網頁 → 這裡（Meta / Shopline Token 存在 Realtime Database，前端讀不到）→ Instagram Graph API / Shopline
 // 前台 embed.js 直接讀 Realtime Database 的 /igwall/public（公開唯讀），不經過這裡；只有點擊統計會 POST 進來
 const { onRequest } = require("firebase-functions/v2/https");
