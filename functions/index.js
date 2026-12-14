@@ -9,7 +9,7 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const VERSION = "2026-12-09a";
+const VERSION = "2026-12-15a";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const SL = "https://open.shopline.io/v1";
 const MEDIA_FIELDS = "id,media_type,media_url,thumbnail_url,permalink,caption,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}";
@@ -104,6 +104,7 @@ async function syncMedia(cfg) {
   all.forEach((m) => { up["media/" + m.id] = m; });
   up["syncLog"] = { at: Date.now(), ok: true, count: all.length, tagged, tagError: tagErr, error: null };
   await root().update(up);
+  await autoFillHome();
   // 已發布的內容牆要跟著換新網址（IG 圖片網址會過期）
   await renderPublic();
   return all.length;
@@ -113,6 +114,27 @@ async function syncMedia(cfg) {
 function pubItem(m) {
   if (!m) return null;
   return { id: m.id, type: m.type, url: m.url, thumb: m.thumb, link: m.link, caption: (m.caption || "").slice(0, 600), likes: m.likes || 0, ts: m.ts || 0, children: m.children || null, user: m.user || "", src: m.src || "own" };
+}
+
+// 自動更新：牆上固定放最新的自家貼文（釘選的留在原位、手動移除的不再放回），每次同步後重算
+async function autoFillHome() {
+  const [cs, ms] = await Promise.all([root().child("config/home").get(), root().child("media").get()]);
+  const home = cs.exists() ? cs.val() : {};
+  if (!home.auto) return false;
+  const media = ms.exists() ? ms.val() : {};
+  const cols = home.cols || { d: 6, r: 3, m: 3, mr: 4 };
+  const need = Math.max((cols.d || 6) * (cols.r || 3), (cols.m || 3) * (cols.mr || 4));
+  const pins = (home.pins || []).filter((id) => media[id]);
+  const hide = new Set(home.hide || []);
+  const cur = home.items || [];
+  const fixed = {}; cur.forEach((id, i) => { if (pins.includes(id)) fixed[i] = id; });
+  const rest = Object.values(media).filter((m) => m.src !== "tag" && !hide.has(m.id) && !pins.includes(m.id)).sort((a, b) => (b.ts || 0) - (a.ts || 0)).map((m) => m.id);
+  const out = [];
+  for (let i = 0; i < need && (rest.length || Object.keys(fixed).some((k) => Number(k) >= i)); i++) out.push(fixed[i] !== undefined ? fixed[i] : rest.shift());
+  const items = out.filter(Boolean);
+  if (JSON.stringify(items) === JSON.stringify(cur)) return false;
+  await root().child("config/home").update({ items, autoAt: Date.now() });
+  return true;
 }
 
 async function renderPublic() {
@@ -360,9 +382,10 @@ exports.igwall = onRequest(
           const h = body.home || {};
           const items = Array.isArray(h.items) ? h.items.map(String).filter(Boolean).slice(0, 60) : [];
           const pins = Array.isArray(h.pins) ? h.pins.map(String).filter((id) => items.includes(id)) : [];
+          const hide = Array.isArray(h.hide) ? h.hide.map(String).filter(Boolean).slice(0, 500) : [];
           const cols = h.cols || {};
           const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
-          await root().child("config/home").set({ on: h.on !== false, title: String(h.title == null ? "FOLLOW US" : h.title).slice(0, 60), items, pins, cols: { d: clamp(cols.d, 2, 8, 6), r: clamp(cols.r, 1, 6, 3), m: clamp(cols.m, 1, 4, 3), mr: clamp(cols.mr, 1, 8, 4) }, updatedAt: Date.now(), by: String(body.by || "").slice(0, 40) });
+          await root().child("config/home").set({ on: h.on !== false, title: String(h.title == null ? "FOLLOW US" : h.title).slice(0, 60), items, pins, hide, auto: !!h.auto, cols: { d: clamp(cols.d, 2, 8, 6), r: clamp(cols.r, 1, 6, 3), m: clamp(cols.m, 1, 4, 3), mr: clamp(cols.mr, 1, 8, 4) }, updatedAt: Date.now(), by: String(body.by || "").slice(0, 40) });
           return res.json({ ok: true });
         }
         case "saveFloat": {
@@ -382,6 +405,7 @@ exports.igwall = onRequest(
           return res.json({ ok: true, ids });
         }
         case "publish": {
+          await autoFillHome();
           const pub = await renderPublic();
           return res.json({ ok: true, home: pub.home.items.length, float: pub.float.on, products: Object.keys(pub.products).length });
         }

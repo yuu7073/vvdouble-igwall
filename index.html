@@ -150,6 +150,8 @@ td img{width:40px;height:40px;border-radius:4px;object-fit:cover;display:block;b
       <span>桌機</span><span class="step"><button data-k="d" data-v="-1">−</button><span id="colD">6</span><button data-k="d" data-v="1">+</button></span><span>欄</span><span class="step"><button data-k="r" data-v="-1">−</button><span id="colR">3</span><button data-k="r" data-v="1">+</button></span><span>列</span>
       <span class="sep"></span>
       <span>手機</span><span class="step"><button data-k="m" data-v="-1">−</button><span id="colM">3</span><button data-k="m" data-v="1">+</button></span><span>欄</span><span class="step"><button data-k="mr" data-v="-1">−</button><span id="colMR">4</span><button data-k="mr" data-v="1">+</button></span><span>列</span>
+      <span class="sep"></span>
+      <span>自動更新</span><button class="sw" id="homeAuto"><i></i></button>
       <input type="hidden" id="homeTitle" value="">
       <span class="end"><span class="msg" id="homeMsg"></span><button class="btn p" id="homePub">發布到官網</button></span>
     </div>
@@ -243,7 +245,7 @@ var $$ = function(s){ return Array.prototype.slice.call(document.querySelectorAl
 var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 var ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="#1F2430" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 var ICON_CK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg>';
-var S = { status:null, media:[], mediaById:{}, home:{ on:true, title:'FOLLOW US', items:[], cols:{d:6,r:3,m:3,mr:4} }, float:{ on:false, mediaId:'', pos:'br', size:'m', autoplay:false, pages:'all' }, products:{},
+var S = { status:null, media:[], mediaById:{}, home:{ on:true, title:'FOLLOW US', items:[], pins:[], hide:[], auto:false, cols:{d:6,r:3,m:3,mr:4} }, float:{ on:false, mediaId:'', pos:'br', size:'m', autoplay:false, pages:'all' }, products:{},
   homeF:'all', homeN:60, floatN:60, prodF:'all', prodQ:'', prodPage:1, prodItems:[], prodSel:null, pItems:[], pPos:'cart', pSib:'all', pF:'suggest', pN:48, sibs:[], statDays:30, statCtx:'all', stats:null };
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -283,7 +285,7 @@ async function loadStatus(){
     $('#gate b').textContent = '連結 Instagram'; $('#gateBtn').classList.remove('hide');
     $('#gate').classList.add('hide'); showTab(S.tab || 'home');
     var c = st.config || {};
-    if (c.home && c.home.items) S.home = Object.assign({ on:true, title:'FOLLOW US', items:[], cols:{d:6,r:3,m:3,mr:4} }, c.home);
+    if (c.home && c.home.items) S.home = Object.assign({ on:true, title:'FOLLOW US', items:[], pins:[], hide:[], auto:false, cols:{d:6,r:3,m:3,mr:4} }, c.home);
     if (c.float) S.float = Object.assign(S.float, c.float);
     S.products = c.products || {};
     S.pubHome = st.publishedAt.home; S.pubFloat = st.publishedAt.float;
@@ -301,7 +303,8 @@ function paintHome(){
   var g = $('#homeGrid'); g.innerHTML = '';
   var items = S.home.items.map(function(id){ return S.mediaById[id]; }).filter(Boolean);
   S.home.items = items.map(function(m){ return m.id; });
-  $('#homeCount').textContent = items.length + ' 格 · 拖曳可換順序';
+  $('#homeCount').textContent = items.length + ' 格 · ' + (S.home.auto ? '自動放最新貼文，釘選的固定、移除的不再放回' : '拖曳可換順序');
+  swPaint('homeAuto', S.home.auto);
   $('#homeEmpty').classList.toggle('hide', items.length > 0);
   S.home.pins = (S.home.pins || []).filter(function(id){ return S.home.items.indexOf(id) >= 0; });
   items.forEach(function(m, i){
@@ -311,7 +314,7 @@ function paintHome(){
     pin.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 7 3 3H7l3-3z"/></svg>';
     pin.addEventListener('click', function(e){ e.stopPropagation(); var k = S.home.pins.indexOf(m.id); if (k >= 0) S.home.pins.splice(k, 1); else S.home.pins.push(m.id); paintHome(); });
     b.appendChild(pin);
-    b.querySelector('.x').addEventListener('click', function(e){ e.stopPropagation(); S.home.items.splice(i, 1); paintHome(); paintHomePick(); });
+    b.querySelector('.x').addEventListener('click', function(e){ e.stopPropagation(); S.home.items.splice(i, 1); if (S.home.auto) { S.home.hide = S.home.hide || []; if (S.home.hide.indexOf(m.id) < 0) S.home.hide.push(m.id); } paintHome(); paintHomePick(); });
     b.addEventListener('dragstart', function(e){ S.dragId = m.id; b.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; });
     b.addEventListener('dragend', function(){ b.classList.remove('drag'); });
     b.addEventListener('dragover', function(e){ e.preventDefault(); });
@@ -343,7 +346,7 @@ function paintHomePick(){
   list.slice(0, S.homeN).forEach(function(m){
     var on = S.home.items.indexOf(m.id) >= 0;
     var b = thumb(m, { on: on });
-    b.addEventListener('click', function(){ var i = S.home.items.indexOf(m.id); if (i >= 0) S.home.items.splice(i, 1); else S.home.items.push(m.id); paintHome(); });
+    b.addEventListener('click', function(){ var i = S.home.items.indexOf(m.id); if (i >= 0) { S.home.items.splice(i, 1); if (S.home.auto) { S.home.hide = S.home.hide || []; if (S.home.hide.indexOf(m.id) < 0) S.home.hide.push(m.id); } } else { S.home.items.push(m.id); if (S.home.auto) { S.home.hide = (S.home.hide || []).filter(function(x){ return x !== m.id; }); S.home.pins = S.home.pins || []; if (S.home.pins.indexOf(m.id) < 0) S.home.pins.push(m.id); } } paintHome(); });
     g.appendChild(b);
   });
   $('#homeMore').classList.toggle('hide', list.length <= S.homeN);
@@ -395,6 +398,7 @@ function paintFloatPick(){
   });
   $('#floatMore').classList.toggle('hide', list.length <= S.floatN);
 }
+swBind('homeAuto', function(){ return !!S.home.auto; }, function(v){ S.home.auto = v; paintHome(); });
 swBind('floatOn', function(){ return S.float.on; }, function(v){ S.float.on = v; paintFloat(); });
 swBind('floatAuto', function(){ return S.float.autoplay; }, function(v){ S.float.autoplay = v; });
 segBind('floatPos', function(){ return S.float.pos; }, function(v){ S.float.pos = v; });
