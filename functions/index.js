@@ -9,7 +9,7 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const VERSION = "2026-12-15a";
+const VERSION = "2026-12-30a";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const SL = "https://open.shopline.io/v1";
 const MEDIA_FIELDS = "id,media_type,media_url,thumbnail_url,permalink,caption,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}";
@@ -225,6 +225,12 @@ async function syncInsights(cfg) {
         const base = "insights/items/" + m.id + "/";
         Object.entries({ id: m.id, kind: m.media_product_type === "REELS" ? "reel" : "post", type: m.media_type || "", ts, day: twDay(ts), link: m.permalink || "", caption: (m.caption || "").slice(0, 80), thumb: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""), thumbAt: now,
           views: v.views || 0, reach: v.reach || 0, likes: v.likes != null ? v.likes : (m.like_count || 0), comments: v.comments != null ? v.comments : (m.comments_count || 0), shares: v.shares || 0, saved: v.saved || 0, inter: v.total_interactions || 0, follows: v.follows || 0, pv: v.profile_visits || 0, at: now }).forEach(([k, x]) => { up[base + k] = x; });
+        // Reels 專屬指標：分開讀，讀不到就不寫（畫面顯示「—」），不影響上面的數字
+        if (m.media_product_type === "REELS") {
+          await Promise.all([["avgWatch", "ig_reels_avg_watch_time"], ["skip", "reels_skip_rate"], ["reposts", "reposts"]].map(async ([key, metric]) => {
+            try { const x = insVals(await fbGet(t, "/" + m.id + "/insights", { metric }))[metric]; if (x != null) up[base + key] = x; } catch (e) { errs.push(metric + " " + e.message); }
+          }));
+        }
         nMedia++;
       } catch (e) { errs.push("media " + e.message); }
     }
