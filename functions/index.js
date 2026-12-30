@@ -9,7 +9,7 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const VERSION = "2026-12-30a";
+const VERSION = "2026-12-30b";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const SL = "https://open.shopline.io/v1";
 const MEDIA_FIELDS = "id,media_type,media_url,thumbnail_url,permalink,caption,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}";
@@ -255,6 +255,40 @@ async function syncInsights(cfg) {
   await root().update(up);
   return { stories: nStory, media: nMedia, errors: errs };
 }
+// ---------- Reels 成效存進 Google 試算表（給「IG 影片成效」儀表板讀）----------
+// 用這個 Function 自己的服務帳號寫入，不需要金鑰；試算表要分享給該帳號。
+// 「最新數字」每小時整頁覆寫；「每日成效」每天 10 點後第一次執行時加一次，當天已有紀錄就跳過。
+const REEL_SHEET = "1jJl-l5MhKOU6T-5Z51T3anxiUpPFrFT8vY5uF_ZlJEE";
+const REEL_ROWS = 100; // 固定寫滿，不足的補空白，舊資料才不會殘留
+const REEL_HEAD = ["更新時間", "發布時間", "發布第幾天", "影片", "連結", "瀏覽次數", "觸及人數", "平均觀看時間", "略過率", "按讚", "留言", "分享", "儲存", "轉發", "影片編號"];
+const twStamp = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+function reelRows(items, now) {
+  const num = (x, d) => (x == null || !Number.isFinite(Number(x)) ? "" : d == null ? Number(x) : Number(Number(x).toFixed(d)));
+  return items.filter((m) => m && m.kind === "reel" && m.ts && now - m.ts <= 30 * 86400e3).sort((a, b) => b.ts - a.ts).slice(0, REEL_ROWS).map((m) => [
+    twStamp(m.at || now), twStamp(m.ts), Math.floor((now - m.ts) / 86400e3),
+    Array.from(String(m.caption || "（沒有文字）").replace(/\s+/g, " ")).slice(0, 24).join(""), String(m.link || "").split("?")[0],
+    num(m.views), num(m.reach), num(m.avgWatch == null ? null : m.avgWatch / 1000, 1), num(m.skip, 1),
+    num(m.likes), num(m.comments), num(m.shares), num(m.saved), num(m.reposts), "id" + m.id]);
+}
+async function saveReelSheet(now = Date.now()) {
+  const { GoogleAuth } = require("google-auth-library");
+  const client = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/spreadsheets"] }).getClient();
+  const call = async (path, method, data) => (await client.request({ url: "https://sheets.googleapis.com/v4/spreadsheets/" + REEL_SHEET + path, method, timeout: 20000, data })).data;
+  const api = (path, method, values) => call("/values/" + path, method, values ? { values } : undefined);
+  const is = await root().child("insights/items").get();
+  const rows = reelRows(Object.values(is.exists() ? is.val() : {}), now);
+  if (!rows.length) return 0;
+  const full = rows.concat(Array.from({ length: REEL_ROWS - rows.length }, () => Array(15).fill("")));
+  const tabs = ((await call("?fields=sheets.properties.title", "GET")).sheets || []).map((x) => x.properties.title);
+  if (!tabs.includes("最新數字")) await call(":batchUpdate", "POST", { requests: [{ addSheet: { properties: { title: "最新數字", gridProperties: { rowCount: 200, columnCount: 15, frozenRowCount: 1 } } } }] });
+  await api(encodeURIComponent("最新數字!A1:O" + (REEL_ROWS + 1)) + "?valueInputOption=RAW", "PUT", [REEL_HEAD, ...full]);
+  const today = twDay(now);
+  if (Number(twStamp(now).slice(11, 13)) >= 10) {
+    const days = (await api(encodeURIComponent("每日成效!A:A") + "?valueRenderOption=FORMATTED_VALUE", "GET")).values || [];
+    if (!days.some((r) => r[0] === today)) await api(encodeURIComponent("每日成效!A:O") + ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", "POST", rows.map((r) => [today, ...r.slice(1)]));
+  }
+  return rows.length;
+}
 // 行銷排程工具的登入者（vvdouble-main）才能讀成效：驗證登入憑證，再確認信箱在成員名單
 async function mktUser(req) {
   const h = req.get("Authorization") || "";
@@ -468,4 +502,6 @@ exports.igwallSync = onSchedule({ schedule: "23 * * * *", timeZone: "Asia/Taipei
   if (!cfg.metaToken || !cfg.pageId) return;
   try { await syncMedia(cfg); } catch (e) { console.error("igwallSync", e); await root().child("syncLog").update({ at: Date.now(), ok: false, error: e.message }); }
   try { await syncInsights(cfg); } catch (e) { console.error("igwallInsights", e); await root().child("insights/log").update({ at: Date.now(), ok: false, errors: [String(e.message)] }); }
+  // 試算表寫不進去也不影響上面的同步
+  try { console.log("igwallReelSheet", await saveReelSheet()); } catch (e) { console.error("igwallReelSheet", e.message); }
 });
